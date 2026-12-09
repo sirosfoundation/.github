@@ -11,11 +11,17 @@
 # Prerequisites:
 #   1. Create a Transifex project at https://app.transifex.com
 #   2. Add a TX_TOKEN repository secret (Transifex API v3 token)
-#   3. Update the env block below with your org/project/resource slugs
-#      and the path to your source language file
+#   3. Commit a .tx/config naming every resource this repository
+#      translates, and list their source files under `paths` below
 #
-# Works with any project type (Node, Go, Python, etc.) — the source
-# file just needs to be in a format Transifex supports.
+# .tx/config is Transifex's own configuration file and this workflow
+# reads it as written, so a repository with several resources - app
+# strings, plurals, an InfoPlist catalog, store metadata per channel -
+# states all of them there, one [o:...:p:...:r:...] section each. See
+# https://developers.transifex.com/docs/using-the-client
+#
+# Works with any project type (Node, Go, Swift, Python, etc.) — the
+# source files just need to be in formats Transifex supports.
 
 name: Translations
 
@@ -23,7 +29,8 @@ on:
   push:
     branches: [$default-branch]
     paths:
-      - 'src/locales/en.json'        # adjust to your source file path
+      # Every source file .tx/config names; adjust to this repository's.
+      - 'src/locales/en.json'
   schedule:
     - cron: '0 6 * * 1'             # weekly Monday 06:00 UTC
   workflow_dispatch:
@@ -36,12 +43,6 @@ on:
         options:
           - push
           - pull
-
-env:
-  TX_ORGANIZATION: 'sirosfoundation'         # ← your Transifex org slug
-  TX_PROJECT: 'wallet-frontend'              # ← your Transifex project slug
-  TX_SOURCE_FILE: 'src/locales/en.json'      # ← path to source language file
-  TX_FILE_FORMAT: 'STRUCTURED_JSON'          # ← STRUCTURED_JSON, KEYVALUEJSON, PO, etc.
 
 permissions:
   contents: read
@@ -58,10 +59,6 @@ jobs:
       - uses: sirosfoundation/.github/actions/transifex-push@main
         with:
           tx-token: ${{ secrets.TX_TOKEN }}
-          tx-organization: ${{ env.TX_ORGANIZATION }}
-          tx-project: ${{ env.TX_PROJECT }}
-          source-file: ${{ env.TX_SOURCE_FILE }}
-          tx-file-format: ${{ env.TX_FILE_FORMAT }}
 
   pull:
     name: Pull translations
@@ -78,7 +75,3 @@ jobs:
         with:
           tx-token: ${{ secrets.TX_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          tx-organization: ${{ env.TX_ORGANIZATION }}
-          tx-project: ${{ env.TX_PROJECT }}
-          source-file: ${{ env.TX_SOURCE_FILE }}
-          tx-file-format: ${{ env.TX_FILE_FORMAT }}

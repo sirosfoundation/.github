@@ -1,7 +1,8 @@
 name: transifex-push
 description: >
   Push source translation strings to Transifex.
-  Installs the Transifex CLI and pushes the configured source file.
+  Installs the Transifex CLI and pushes every source file the
+  repository's own .tx/config names.
 
 inputs:
   tx-token:
@@ -15,27 +16,6 @@ inputs:
     description: 'Expected SHA256 checksum of the TX CLI tarball'
     required: false
     default: '29f5a59b3820adf140f584e9e3aad1fc55a7ed06540a5131eff91259e2db8431'
-  source-file:
-    description: 'Path to source language file (e.g. src/locales/en.json)'
-    required: true
-  tx-organization:
-    description: 'Transifex organization slug'
-    required: true
-  tx-project:
-    description: 'Transifex project slug'
-    required: true
-  tx-resource:
-    description: 'Transifex resource slug'
-    required: false
-    default: ''
-  tx-file-format:
-    description: 'Transifex file format (e.g. KEYVALUEJSON, STRUCTURED_JSON, PO)'
-    required: false
-    default: 'STRUCTURED_JSON'
-  source-lang:
-    description: 'Source language code'
-    required: false
-    default: 'en'
 
 runs:
   using: composite
@@ -52,29 +32,14 @@ runs:
         tar xz -C /usr/local/bin tx < /tmp/tx.tar.gz
         rm /tmp/tx.tar.gz
 
-    - name: Generate .tx/config
+    - name: Check for .tx/config
       shell: bash
-      env:
-        TX_ORGANIZATION: ${{ inputs.tx-organization }}
-        TX_PROJECT: ${{ inputs.tx-project }}
-        TX_RESOURCE: ${{ inputs.tx-resource }}
-        TX_FILE_FORMAT: ${{ inputs.tx-file-format }}
-        TX_SOURCE_LANG: ${{ inputs.source-lang }}
-        TX_SOURCE_FILE: ${{ inputs.source-file }}
       run: |
-        resource="${TX_RESOURCE:-$(basename "${TX_SOURCE_FILE%.*}")}"
-        mkdir -p .tx
-        cat > .tx/config <<EOF
-        [main]
-        host = https://www.transifex.com
-
-        [o:${TX_ORGANIZATION}:p:${TX_PROJECT}:r:${resource}]
-        file_filter  = $(dirname "${TX_SOURCE_FILE}")/<lang>.json
-        source_file  = ${TX_SOURCE_FILE}
-        source_lang  = ${TX_SOURCE_LANG}
-        type         = ${TX_FILE_FORMAT}
-        EOF
-        echo "--- generated .tx/config ---"
+        if [ ! -f .tx/config ]; then
+          echo "::error::.tx/config is missing. Transifex's own configuration file names every resource this repository translates - source file, file filter, format and language - and this action reads it as written. See https://developers.transifex.com/docs/using-the-client" >&2
+          exit 1
+        fi
+        echo "--- .tx/config ---"
         cat .tx/config
 
     - name: Push source strings
