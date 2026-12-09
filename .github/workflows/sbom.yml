@@ -69,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Determine artifact name
         id: name
@@ -91,6 +91,14 @@ jobs:
         with:
           format: cyclonedx-json
           output-file: ${{ steps.name.outputs.name }}-sbom.cdx.json
+          # The action's internal release attach (its default) downloads the
+          # artifact it uploaded seconds earlier - a read-after-write race
+          # against GitHub's artifact API that failed the siros-verifier-core
+          # v0.1.3 release three times (and reruns poison it further: the
+          # duplicate-named artifacts 404 deterministically). The workflow's
+          # own "Attach SBOM to Release" step attaches the local signed files
+          # with no artifact round-trip, so the racy internal path is off.
+          upload-release-assets: false
         continue-on-error: ${{ !inputs.require-sbom }}
 
       - name: Generate Container SBOM
@@ -101,6 +109,7 @@ jobs:
           image: ${{ inputs.scan-image }}
           format: cyclonedx-json
           output-file: ${{ steps.name.outputs.name }}-container-sbom.cdx.json
+          upload-release-assets: false
         continue-on-error: ${{ !inputs.require-sbom }}
 
       - name: Scan SBOM for vulnerabilities
@@ -122,15 +131,35 @@ jobs:
 
       - name: Install Cosign
         if: inputs.sign-sbom
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac  # v3
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
 
       - name: Sign Source SBOM
         if: inputs.sign-sbom && steps.sbom.outcome == 'success'
+        # Cosign v3's sign-blob always writes a signing bundle; the legacy
+        # --output-signature/--output-certificate pair resolves an empty
+        # bundle path and fails ("create bundle file: open : no such file
+        # or directory"). The v3 flag is --bundle (the v2 --output-bundle
+        # name no longer exists). The bundle carries the signature, the
+        # certificate and the signed payload — verify with:
+        #   cosign verify-blob --bundle <name>-sbom.cdx.json.bundle \
+        #     --certificate-identity-regexp '^https://github.com/...' \
+        #     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+        #     <name>-sbom.cdx.json
         run: |
           cosign sign-blob --yes \
-            --output-signature ${{ steps.name.outputs.name }}-sbom.cdx.json.sig \
-            --output-certificate ${{ steps.name.outputs.name }}-sbom.cdx.json.pem \
+            --bundle ${{ steps.name.outputs.name }}-sbom.cdx.json.bundle \
             ${{ steps.name.outputs.name }}-sbom.cdx.json
+
+      - name: Sign Container SBOM
+        if: inputs.sign-sbom && inputs.scan-image != '' && steps.container-sbom.outcome == 'success'
+        # Same v3 bundle signing as the source SBOM, for the image SBOM a
+        # scan-image caller generates. Callers that promise signed source
+        # AND image SBOMs (release processes that pin this workflow) get
+        # both; callers without scan-image are untouched.
+        run: |
+          cosign sign-blob --yes \
+            --bundle ${{ steps.name.outputs.name }}-container-sbom.cdx.json.bundle \
+            ${{ steps.name.outputs.name }}-container-sbom.cdx.json
 
       - name: Upload SBOM artifact
         uses: actions/upload-artifact@v7
@@ -138,20 +167,20 @@ jobs:
           name: ${{ steps.name.outputs.name }}-sbom
           path: |
             ${{ steps.name.outputs.name }}-sbom.cdx.json
-            ${{ steps.name.outputs.name }}-sbom.cdx.json.sig
-            ${{ steps.name.outputs.name }}-sbom.cdx.json.pem
+            ${{ steps.name.outputs.name }}-sbom.cdx.json.bundle
             ${{ steps.name.outputs.name }}-container-sbom.cdx.json
+            ${{ steps.name.outputs.name }}-container-sbom.cdx.json.bundle
           if-no-files-found: ignore
 
       - name: Attach SBOM to Release
         if: startsWith(github.ref, 'refs/tags/') && inputs.upload-to-release
-        uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda  # v2
+        uses: softprops/action-gh-release@718ea10b132b3b2eba29c1007bb80653f286566b  # v2
         with:
           files: |
             ${{ steps.name.outputs.name }}-sbom.cdx.json
-            ${{ steps.name.outputs.name }}-sbom.cdx.json.sig
-            ${{ steps.name.outputs.name }}-sbom.cdx.json.pem
+            ${{ steps.name.outputs.name }}-sbom.cdx.json.bundle
             ${{ steps.name.outputs.name }}-container-sbom.cdx.json
+            ${{ steps.name.outputs.name }}-container-sbom.cdx.json.bundle
 
       - name: SBOM Summary
         if: always()
@@ -178,6 +207,9 @@ jobs:
             fi
             echo "   - [View results in Security tab](../security/code-scanning)" >> $GITHUB_STEP_SUMMARY
           fi
-          if [[ -f "${{ steps.name.outputs.name }}-sbom.cdx.json.sig" ]]; then
-            echo "✅ **Signature**: Cosign keyless" >> $GITHUB_STEP_SUMMARY
+          if [[ -f "${{ steps.name.outputs.name }}-sbom.cdx.json.bundle" ]]; then
+            echo "✅ **Signature**: Cosign keyless bundle (${{ steps.name.outputs.name }}-sbom.cdx.json.bundle)" >> $GITHUB_STEP_SUMMARY
+          fi
+          if [[ -f "${{ steps.name.outputs.name }}-container-sbom.cdx.json.bundle" ]]; then
+            echo "✅ **Container signature**: Cosign keyless bundle (${{ steps.name.outputs.name }}-container-sbom.cdx.json.bundle)" >> $GITHUB_STEP_SUMMARY
           fi
