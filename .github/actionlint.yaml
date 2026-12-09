@@ -1,0 +1,10 @@
+# Runner labels actionlint cannot know.
+#
+# actionlint checks `runs-on` against GitHub's hosted labels and fails on
+# anything else, so a self-hosted label this organisation's workflows
+# target has to be declared here. `signer` is the host holding the
+# Ed25519 signing key the Sigsum step submits with, which is why that job
+# cannot run on a hosted runner.
+self-hosted-runner:
+  labels:
+    - signer
